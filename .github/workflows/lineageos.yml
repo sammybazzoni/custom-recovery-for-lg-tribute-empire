@@ -67,3 +67,10 @@ jobs:
         with:
           name: build-log
           path: build.log
+      # Not an image: the recovery's files, for working out what to cut if it is too big.
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: ramdisk-too-big-DO-NOT-FLASH
+          path: ramdisk-DO-NOT-FLASH.cpio.xz
+          if-no-files-found: ignore
