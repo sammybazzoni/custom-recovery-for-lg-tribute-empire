@@ -38,13 +38,21 @@ jobs:
           sudo rm -f /swapfile /mnt/swapfile
           # Put swap on the second disk if there is one with room; it saves build space.
           SWAP=/swapfile-build; SIZE=24
-          if [ "$(stat -c %d /mnt)" != "$(stat -c %d /)" ] && [ "$(df --output=avail -BG /mnt | tail -1 | tr -dc 0-9)" -ge 36 ]; then
+          if [ "$(stat -c %d /mnt)" != "$(stat -c %d /)" ] && [ "$(df --output=avail -BG /mnt | tail -1 | tr -dc 0-9)" -ge 46 ]; then
             SWAP=/mnt/swapfile-build; SIZE=32
           fi
           sudo fallocate -l ${SIZE}G $SWAP
           sudo chmod 600 $SWAP
           sudo mkswap $SWAP >/dev/null
           sudo swapon $SWAP
+          # Extra swap for the memory-hungry setup stage only. The Build step removes
+          # it again so that compiling gets the disk space back.
+          EXTRA=${SWAP}-extra
+          sudo fallocate -l 10G $EXTRA
+          sudo chmod 600 $EXTRA
+          sudo mkswap $EXTRA >/dev/null
+          sudo swapon $EXTRA
+          echo "EXTRA_SWAP=$EXTRA" >> "$GITHUB_ENV"
           echo "::notice title=Runner space::swap ${SIZE}G at $SWAP; free on /: $(df -h --output=avail / | tail -1)"
           free -g
           df -h
@@ -53,6 +61,13 @@ jobs:
           IMAGE: ubuntu:${{ env.IS24 == 'true' && '24.04' || '18.04' }}
         run: |
           set -o pipefail
+          rm -f .setup-done
+          if [ -n "${EXTRA_SWAP:-}" ]; then
+            ( while [ ! -f .setup-done ]; do sleep 20; done
+              sudo swapoff "$EXTRA_SWAP" && sudo rm -f "$EXTRA_SWAP" && echo "== removed the extra swap" ) > swap.log 2>&1 &
+            WATCHER=$!
+            trap 'kill $WATCHER 2>/dev/null || true' EXIT
+          fi
           docker run --rm -v "$PWD:/kit" -w /kit "$IMAGE" bash build.sh 2>&1 | tee build.log
       - name: Show errors
         if: failure()

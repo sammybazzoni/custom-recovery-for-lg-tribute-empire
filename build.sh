@@ -75,6 +75,12 @@ set -e
 lunch lineage_mcv1s "$aosp_target_release" userdebug
 echo "== lunch ok ($aosp_target_release)"
 OUT=out/target/product/mcv1s
+# Do the build setup on its own first. It needs the most memory, and once it is
+# done the workflow removes the extra swap to free disk space for compiling.
+echo "reading the build files" > /tmp/stage
+m nothing || { echo "== disk at failure: $(df -h /lineage | tail -1)"; echo "BUILD FAILED"; exit 1; }
+touch "$KIT/.setup-done"
+echo "== disk after setup: $(df -h /lineage | tail -1)"
 echo "compiling" > /tmp/stage
 m $OUT/ramdisk-recovery.cpio || { echo "== disk at failure: $(df -h /lineage | tail -1)"; echo "BUILD FAILED"; exit 1; }
 test -x $OUT/recovery/root/system/bin/recovery || { echo "BUILD FAILED: recovery program is missing."; exit 1; }
