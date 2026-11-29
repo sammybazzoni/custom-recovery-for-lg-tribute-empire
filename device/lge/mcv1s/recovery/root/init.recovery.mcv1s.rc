@@ -1,14 +1,29 @@
+on init
+    # The 3.18 kernel has the old android_usb gadget, not configfs. This picks the
+    # matching triggers in init.rc. Without it nothing sets sys.usb.state, and
+    # recovery waits forever when it changes the USB mode ("Enter fastboot").
+    setprop sys.usb.configfs 0
+
 on fs
     # set charging free due to it waits for USB activation
-	write /sys/class/android_usb/android0/enable 1
 	start adbd
 
 	# distinguish USB shoulde connect or not, i.e. CDP vs SDP
 	write /sys/devices/platform/mt_usb/cmode 2
 
-on property:ro.debuggable=1
-# 	restore cmode to normal for making USB enumeration
-	write /sys/devices/platform/mt_usb/cmode 1
+on boot
+    # The old USB gadget has only one functionfs instance, so mounting a second
+    # one for fastboot is expected to fail. Point fastbootd at the adb mount.
+    # If that second mount worked, these two lines fail and change nothing.
+    rmdir /dev/usb-ffs/fastboot
+    symlink /dev/usb-ffs/adb /dev/usb-ffs/fastboot
+
+    # restore cmode to normal for making USB enumeration
+    write /sys/devices/platform/mt_usb/cmode 1
+
+# "Enable ADB" in the menu only restarts adbd, so turn the USB side on too.
+on property:ro.adb.secure.recovery=0
+    setprop sys.usb.config adb
 
 on post-fs-data
 # Support A/B feature for boot region

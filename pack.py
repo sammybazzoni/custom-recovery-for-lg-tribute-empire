@@ -16,6 +16,10 @@ REMOVE = ("system/bin/mkfs.erofs", "system/bin/fsck.erofs", "system/bin/dump.ero
           "system/etc/nano", "system/etc/terminfo")
 
 def removed(name):
+    # One frame of the spinner is enough for recovery. The rest make room for the
+    # stock battery program that add_battery.py puts in.
+    if name.startswith("res/images/loop") and name != "res/images/loop00000.png":
+        return True
     return any(name == r or name.startswith(r + "/") for r in REMOVE)
 
 def needed(elf):
