@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Pack the built ramdisk as legacy LZ4 (the only format this kernel supports)."""
-import io, lzma, os, struct, subprocess, sys, tempfile
+import io, json, lzma, os, struct, subprocess, sys, tempfile
 from PIL import Image
 top = sys.argv[1]
 img = sys.argv[2] if len(sys.argv) > 2 else "lineage-recovery-mcv1s-UNTESTED.img"
@@ -108,11 +108,24 @@ def compatible_policy(policy):
     print("sepolicy: removed %d netlink message rules of %d rules" % (len(rules) - len(keep), len(rules)))
     return policy[:start] + struct.pack("<I", len(keep)) + b"".join(keep) + policy[end:]
 
+def stand_in_cgroups(text):
+    """Android 17 needs cgroup v2, which the 3.18 kernel does not have. Init then
+    cannot make a process group for any service and reboots. Point v2 at a plain
+    directory in /dev and mark it optional: the mount still fails, but init carries
+    on, and its process group files are ordinary files. Recovery gets no real
+    process grouping this way; init still kills each service's Unix process group."""
+    config = json.loads(text)
+    if set(config) != {"Cgroups2"} or config["Cgroups2"].get("Controllers"):
+        sys.exit("BUILD FAILED: cgroups.json is not the expected recovery file. Nothing packed.")
+    config["Cgroups2"].update(Path="/dev/cg2_stub", Optional=True)
+    return json.dumps(config, separators=(",", ":")).encode()
+
 def trim(path):
     """Shrink the ramdisk cpio."""
     data = open(path, "rb").read()
     i, kept, dropped = 0, bytearray(), 0
     libraries, wanted = set(), set()
+    cgroups_replaced = False
     while data[i:i + 6] == b"070701":
         header = [data[i + 6 + 8 * j:i + 14 + 8 * j] for j in range(13)]
         h = [int(x, 16) for x in header]
@@ -134,6 +147,9 @@ def trim(path):
                 body = english_only(body)
             elif regular and name == "sepolicy":
                 body = compatible_policy(body)
+            elif regular and name == "system/etc/cgroups.json":
+                body = stand_in_cgroups(body)
+                cgroups_replaced = True
             if name.startswith("system/lib/"):
                 libraries.add(name.split("/")[-1])
             if body == old:
@@ -147,6 +163,8 @@ def trim(path):
             break
     else:
         sys.exit("Unexpected cpio format. Nothing packed.")
+    if not cgroups_replaced:
+        sys.exit("BUILD FAILED: system/etc/cgroups.json is missing. Nothing packed.")
     broken = sorted(wanted & {r.split("/")[-1] for r in REMOVE if r.endswith(".so")})
     missing = sorted(wanted - libraries)
     if broken or missing:
