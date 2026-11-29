@@ -18,6 +18,10 @@ on boot
     rmdir /dev/usb-ffs/fastboot
     symlink /dev/usb-ffs/adb /dev/usb-ffs/fastboot
 
+    # The 3.18 kernel's binder is too old for Android 17, so servicemanager can
+    # only crash and restart. Stop it.
+    stop servicemanager
+
     # restore cmode to normal for making USB enumeration
     write /sys/devices/platform/mt_usb/cmode 1
 

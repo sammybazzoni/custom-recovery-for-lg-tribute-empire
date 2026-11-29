@@ -70,6 +70,7 @@ echo "== memory: $(free -g | awk '/Mem:/{m=$2} /Swap:/{s=$2} END{print m" GB RAM
 mkdir -p device/lge && cp -r "$KIT/device/lge/mcv1s" device/lge/
 # The phone's 3.18 kernel lacks a feature the C library insists on.
 python3 "$KIT/patch_bionic.py" /lineage
+python3 "$KIT/patch_binder.py" /lineage
 source vendor/lineage/vars/aosp_target_release
 set +e
 source build/envsetup.sh
