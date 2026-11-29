@@ -4,6 +4,11 @@ $(call inherit-product, vendor/lineage/config/common_mini_phone.mk)
 # build system leaves out all recovery targets unless this is set.
 PRODUCT_BUILD_RECOVERY_IMAGE := true
 
+# Device startup files are not copied automatically. init.rc imports this one,
+# which turns on the MediaTek USB connection.
+PRODUCT_COPY_FILES += \
+    device/lge/mcv1s/recovery/root/init.recovery.mcv1s.rc:$(TARGET_COPY_OUT_RECOVERY)/root/init.recovery.mcv1s.rc
+
 PRODUCT_DEVICE := mcv1s
 PRODUCT_NAME := lineage_mcv1s
 PRODUCT_BRAND := lge

@@ -1,34 +1,119 @@
 #!/usr/bin/env python3
 """Pack the built ramdisk as legacy LZ4 (the only format this kernel supports)."""
-import lzma, subprocess, sys, os
+import io, lzma, os, struct, subprocess, sys, tempfile
+from PIL import Image
 top = sys.argv[1]
 img = sys.argv[2] if len(sys.argv) > 2 else "lineage-recovery-mcv1s-UNTESTED.img"
 out = top + "/out/target/product/mcv1s"
 rd = out + "/ramdisk-recovery.lz4"
 
+# Cuts that make the ramdisk fit the recovery partition. fastbootd is kept.
+# The phone's partitions are ext4, so the EROFS and F2FS tools are left out.
+# liblz4 is only used by those tools; the ncurses and terminfo files only by nano.
+REMOVE = ("system/bin/mkfs.erofs", "system/bin/fsck.erofs", "system/bin/dump.erofs",
+          "system/bin/make_f2fs", "system/bin/sload_f2fs", "system/lib/liblz4.so",
+          "system/bin/nano", "system/lib/libncurses_recovery.so",
+          "system/etc/nano", "system/etc/terminfo")
+
+def removed(name):
+    return any(name == r or name.startswith(r + "/") for r in REMOVE)
+
+def needed(elf):
+    """Library names a 32-bit program loads."""
+    start = struct.unpack_from("<I", elf, 28)[0]
+    size, count = struct.unpack_from("<HH", elf, 42)
+    headers = [struct.unpack_from("<8I", elf, start + k * size) for k in range(count)]
+    tags = []
+    for h in headers:
+        if h[0] == 2:  # dynamic section
+            for k in range(0, h[4], 8):
+                tag, value = struct.unpack_from("<II", elf, h[1] + k)
+                if tag == 0:
+                    break
+                tags.append((tag, value))
+    table = None
+    for tag, value in tags:
+        if tag == 5:  # string table address
+            table = next(h[1] + value - h[2] for h in headers if h[0] == 1 and h[2] <= value < h[2] + h[4])
+    if table is None:
+        return []
+    return [elf[table + v:elf.index(b"\0", table + v)].decode() for t, v in tags if t == 1]
+
+def strip(elf):
+    """Remove symbol tables and debug data. None of it is loaded when a program runs."""
+    with tempfile.TemporaryDirectory() as tmp:
+        source, result = tmp + "/in", tmp + "/out"
+        with open(source, "wb") as f:
+            f.write(elf)
+        subprocess.check_call(["llvm-strip", "--strip-all", "--remove-section=.gnu_debugdata",
+                               "--remove-section=.debug_frame", "-o", result, source])
+        with open(result, "rb") as f:
+            return f.read()
+
+def english_only(png):
+    """Cut a translated-text picture down to its plain "en" block, which recovery
+    also falls back to for any language it cannot find."""
+    image = Image.open(io.BytesIO(png))
+    if image.mode != "L":
+        sys.exit("Unexpected text picture format. Nothing packed.")
+    width, height = image.size
+    pixels, y = image.tobytes(), 0
+    while y < height:
+        row = pixels[y * width:(y + 1) * width]
+        rows = row[2] | row[3] << 8
+        if row[5:row.index(0, 5)] == b"en":
+            out = io.BytesIO()
+            block = pixels[y * width:(y + 1 + rows) * width]
+            Image.frombytes("L", (width, rows + 1), block).save(out, "PNG", optimize=True)
+            return out.getvalue()
+        y += 1 + rows
+    sys.exit("A text picture has no English block. Nothing packed.")
+
 def trim(path):
-    """Drop Python and non-English languages from the cpio to save space."""
+    """Shrink the ramdisk cpio."""
     data = open(path, "rb").read()
     i, kept, dropped = 0, bytearray(), 0
+    libraries, wanted = set(), set()
     while data[i:i + 6] == b"070701":
-        h = [int(data[i + 6 + 8 * j:i + 14 + 8 * j], 16) for j in range(13)]
+        header = [data[i + 6 + 8 * j:i + 14 + 8 * j] for j in range(13)]
+        h = [int(x, 16) for x in header]
         name = data[i + 110:i + 110 + h[11] - 1].decode()
         start = (i + 110 + h[11] + 3) & ~3
         end = (start + h[6] + 3) & ~3
-        lang = "twres/languages/" in name and not name.endswith(("/en.xml", "languages/"))
-        if "python" in name or lang:
+        body = data[start:start + h[6]]
+        regular = h[1] & 0o170000 == 0o100000
+        link = h[1] & 0o170000 == 0o120000
+        # Links that point at a removed program go too.
+        if removed(name) or (link and any(body.decode().split("/")[-1] == r.split("/")[-1] for r in REMOVE)):
             dropped += 1
         else:
-            kept += data[i:end]
+            old = body
+            if regular and body[:5] == b"\x7fELF\x01":
+                wanted.update(needed(body))
+                body = strip(body)
+            elif regular and name.startswith("res/images/") and name.endswith("_text.png"):
+                body = english_only(body)
+            if name.startswith("system/lib/"):
+                libraries.add(name.split("/")[-1])
+            if body == old:
+                kept += data[i:end]
+            else:
+                header[6] = b"%08x" % len(body)
+                entry = b"070701" + b"".join(header) + data[i + 110:start] + body
+                kept += entry + b"\0" * (-len(entry) % 4)
         i = end
         if name == "TRAILER!!!":
             break
     else:
         sys.exit("Unexpected cpio format. Nothing packed.")
+    broken = sorted(wanted & {r.split("/")[-1] for r in REMOVE if r.endswith(".so")})
+    missing = sorted(wanted - libraries)
+    if broken or missing:
+        sys.exit("BUILD FAILED: a program still needs: %s. Nothing packed." % ", ".join(broken or missing))
     kept += b"\0" * (-len(kept) % 512)
     new = path + ".trimmed"
     open(new, "wb").write(kept)
-    print("trimmed entries:", dropped)
+    print("removed entries:", dropped, "cpio bytes:", len(data), "->", len(kept))
     return new
 
 def lz4_size(data):

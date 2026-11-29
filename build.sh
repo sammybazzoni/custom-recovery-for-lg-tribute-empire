@@ -4,7 +4,7 @@ set -eo pipefail
 export DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8 USER=root
 export ALLOW_MISSING_DEPENDENCIES=true SOONG_ALLOW_MISSING_DEPENDENCIES=true BUILD_BROKEN_MISSING_REQUIRED_MODULES=true
 apt-get update
-apt-get install -y bc bison build-essential curl flex g++-multilib gcc-multilib git git-lfs gnupg gperf imagemagick protobuf-compiler python3 python3-protobuf python-is-python3 lib32readline-dev lib32z1-dev libdw-dev libelf-dev libgnutls28-dev lz4 libssl-dev libxml2 libxml2-utils lzop pngcrush rsync schedtool squashfs-tools xsltproc xxd zip unzip zlib1g-dev ca-certificates openssh-client
+apt-get install -y bc bison build-essential curl flex g++-multilib gcc-multilib git git-lfs gnupg gperf imagemagick protobuf-compiler python3 python3-protobuf python-is-python3 lib32readline-dev lib32z1-dev libdw-dev libelf-dev libgnutls28-dev llvm lz4 python3-pil libssl-dev libxml2 libxml2-utils lzop pngcrush rsync schedtool squashfs-tools xsltproc xxd zip unzip zlib1g-dev ca-certificates openssh-client
 git config --global user.name build
 git config --global user.email build@localhost
 git config --global color.ui false
