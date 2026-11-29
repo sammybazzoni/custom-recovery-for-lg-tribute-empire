@@ -69,6 +69,45 @@ def english_only(png):
         y += 1 + rows
     sys.exit("A text picture has no English block. Nothing packed.")
 
+def rule_table(policy, start):
+    """Read the access rule table whose rule count is at start.
+    Returns (end, rules) with rules as (offset, size, kind), or None."""
+    count = struct.unpack_from("<I", policy, start)[0]
+    if not 1000 <= count <= (len(policy) - start) // 12:
+        return None
+    i, rules = start + 4, []
+    for _ in range(count):
+        if i + 12 > len(policy):
+            return None
+        source, target, cls, specified = struct.unpack_from("<4H", policy, i)
+        if not (source and target and 0 < cls < 256 and
+                specified & 0x7fff in (1, 2, 4, 0x10, 0x20, 0x40, 0x100, 0x200, 0x400)):
+            return None
+        extended = specified & 0x700
+        size = 42 if extended else 12
+        rules.append((i, size, policy[i + 8] if extended else 0))
+        i += size
+    return i, rules
+
+def compatible_policy(policy):
+    """Drop the netlink message rules (extended permission format 3). The 3.18
+    kernel cannot read them and rejects the whole policy, so init reboots. The
+    ordinary allow rules they narrow down stay, so removing them only loosens."""
+    for start in range(len(policy) - 16):
+        table = rule_table(policy, start)
+        # The list of conditional rules follows and is empty in this policy.
+        if table and policy[table[0]:table[0] + 4] == b"\0\0\0\0":
+            break
+    else:
+        sys.exit("BUILD FAILED: no rule table found in sepolicy. Nothing packed.")
+    end, rules = table
+    unknown = sorted({kind for _, _, kind in rules} - {0, 1, 2, 3})
+    if unknown:
+        sys.exit("BUILD FAILED: sepolicy has unknown rule formats %s. Nothing packed." % unknown)
+    keep = [policy[o:o + n] for o, n, kind in rules if kind != 3]
+    print("sepolicy: removed %d netlink message rules of %d rules" % (len(rules) - len(keep), len(rules)))
+    return policy[:start] + struct.pack("<I", len(keep)) + b"".join(keep) + policy[end:]
+
 def trim(path):
     """Shrink the ramdisk cpio."""
     data = open(path, "rb").read()
@@ -93,6 +132,8 @@ def trim(path):
                 body = strip(body)
             elif regular and name.startswith("res/images/") and name.endswith("_text.png"):
                 body = english_only(body)
+            elif regular and name == "sepolicy":
+                body = compatible_policy(body)
             if name.startswith("system/lib/"):
                 libraries.add(name.split("/")[-1])
             if body == old:
@@ -165,7 +206,7 @@ subprocess.check_call([sys.executable, mkbootimg,
     "--kernel_offset", "0x00008000", "--ramdisk_offset", "0x05000000",
     "--second_offset", "0x00f00000", "--tags_offset", "0x04000000",
     "--os_version", "8.1.0", "--os_patch_level", "2020-11-01",
-    "--cmdline", "bootopt=64S3,32N2,32N2 androidboot.hardware=mcv1s buildvariant=user",
+    "--cmdline", "bootopt=64S3,32N2,32N2 androidboot.hardware=mcv1s buildvariant=user androidboot.selinux=permissive",
     "-o", img])
 with open(img, "rb") as f:
     version_word = int.from_bytes(f.read(48)[44:48], "little")
